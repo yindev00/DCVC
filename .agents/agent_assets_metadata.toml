@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "fmIVvJU_8WPeS0pi67CSP"
+uri = "file://discord-music-relay-mod.zip"
+type = "unspecified"
+title = "Discord Music Relay — Fabric Mod Source"

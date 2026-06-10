@@ -1,0 +1,106 @@
+Discord Voice Channel → Simple Voice Chat Music Relay Mod
+I want you to create a Fabric mod for Minecraft 1.21.11 (the Spear Update) using Fabric Loader 0.19.2 that is based entirely on the functionality and architecture of the Voice Chat Discord Bridge project:
+https://gitlab.com/amsam0/voicechat-discord
+Before writing any code, thoroughly analyze the entire project, including how it:
+Connects Discord voice channels to Simple Voice Chat.
+Receives audio from Discord voice users.
+Encodes, decodes, and processes voice packets.
+Sends audio into Simple Voice Chat.
+Receives audio from Simple Voice Chat.
+Transmits Minecraft voice audio back to Discord.
+Handles voice sessions, users, networking, and audio streaming.
+Uses Discord bot accounts to join voice channels.
+Manages voice channel connections and reconnections.
+Implements audio buffering, synchronization, and packet handling.
+Uses all voice-related libraries and dependencies.
+Bridges Discord voice traffic and Minecraft voice traffic.
+I do NOT want an original implementation with different behavior.
+I want you to study the reference project and recreate its architecture, workflow, logic, and behavior as closely and accurately as possible.
+The reference project should be treated as the blueprint for the implementation.
+Development Template
+I will provide a preconfigured Minecraft 1.21.11 Fabric mod template that already builds and runs correctly.
+You MUST use my template as the base project.
+Do NOT create a new project structure from scratch unless absolutely necessary.
+Instead:
+Build the entire implementation inside the provided template.
+Keep the existing Gradle configuration unless additional dependencies are required.
+Preserve all Minecraft, Fabric Loader, Yarn mappings, and Fabric API versions already configured in the template.
+Do not change the Minecraft version.
+Do not change the Fabric Loader version.
+Do not upgrade or downgrade dependencies unless required for compatibility.
+Integrate all code into the existing project structure.
+Ensure the project builds successfully using the provided template.
+If additional libraries are needed, integrate them without breaking the template configuration.
+The purpose of providing the template is to eliminate versioning and build issues. Focus only on implementing the functionality and integrating it into the supplied project.
+Assume the template is already correctly configured for:
+Minecraft 1.21.11
+Fabric Loader 0.19.2
+Fabric API
+Simple Voice Chat compatibility
+Desired Functionality
+I want this mod to function as a Discord music relay system.
+Instead of acting as a communication bridge between Discord users and Minecraft players, it should relay audio from a Discord voice channel directly into Simple Voice Chat.
+Workflow
+A Discord bot joins a configured Discord voice channel.
+Another music bot (Pancake, FredBoat, Jockie Music, etc.) joins the same voice channel.
+The music bot plays audio in Discord.
+My mod listens to the Discord voice channel audio exactly as received.
+The mod captures the incoming audio stream.
+The mod decodes and processes the audio.
+The mod converts the audio into a format compatible with Simple Voice Chat.
+The mod injects the audio into Simple Voice Chat.
+Minecraft players hear the music through Simple Voice Chat as if it were a radio station or speaker.
+Audio playback should occur continuously and in real time.
+The bot should automatically reconnect if Discord disconnects.
+The implementation should prioritize stability and low latency.
+Important Requirement
+The audio source must come directly from the Discord voice channel.
+The mod should receive the same audio stream that Discord users hear.
+Do not replace this with:
+YouTube integration
+LavaPlayer playback
+Local file playback
+HTTP audio streams
+Custom music playback systems
+The purpose is specifically to capture audio already being played inside a Discord voice channel and relay it into Simple Voice Chat.
+Technical Requirements
+Minecraft Version: 1.21.11
+Fabric Loader: 0.19.2
+Fabric API compatible
+Simple Voice Chat compatible
+Dedicated server support
+Discord Bot Token configuration
+Discord Guild ID configuration
+Discord Voice Channel ID configuration
+Automatic reconnect support
+Proper Opus decoding
+Proper audio buffering
+Thread-safe implementation
+Production-ready architecture
+Extensive logging and debugging output
+Error handling and recovery mechanisms
+Research Requirements
+Before coding:
+Analyze the entire Voice Chat Discord Bridge repository.
+Explain how it handles Discord voice connections.
+Explain how it receives audio.
+Explain how it injects audio into Simple Voice Chat.
+Explain how the original architecture works.
+Identify which components can be reused or adapted.
+Map every major component from the original project to the new implementation.
+Do not guess how the reference project works.
+Read and analyze the actual source code and architecture before implementation.
+Deliverables
+Provide:
+Full source code
+Complete project structure
+Gradle configuration updates
+Dependency list
+Configuration file examples
+Build instructions
+Runtime setup instructions
+Architecture explanation
+Component mapping between the reference project and this implementation
+The final result should behave as a music-radio version of Voice Chat Discord Bridge, where audio from a Discord voice channel is streamed into Minecraft Simple Voice Chat using the same principles and architecture as the original project.
+Reference Project:
+https://gitlab.com/amsam0/voicechat-discord

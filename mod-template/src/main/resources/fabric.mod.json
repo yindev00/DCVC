@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "discord-music-relay",
+  "version": "${version}",
+  "name": "Discord Music Relay",
+  "description": "Relays audio from a Discord voice channel directly into Simple Voice Chat so all Minecraft players hear it as a radio station.",
+  "authors": [
+    "Server Admin"
+  ],
+  "contact": {},
+  "license": "MIT",
+  "icon": "assets/template-mod/icon.png",
+  "environment": "server",
+  "entrypoints": {
+    "server": [
+      "com.example.DiscordMusicRelayMod"
+    ]
+  },
+  "mixins": [
+    "template-mod.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.3",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "simple-voice-chat": "*"
+  },
+  "custom": {
+    "voicechat:api": "com.example.RelayVoicechatPlugin"
+  }
+}

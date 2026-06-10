@@ -1,0 +1,17 @@
+pluginManagement {
+        repositories {
+                maven {
+                        name = 'Fabric'
+                        url = 'https://maven.fabricmc.net/'
+                }
+                maven {
+                        name = 'Gradle Plugin Portal'
+                        url = 'https://plugins.gradle.org/m2/'
+                }
+                mavenCentral()
+                gradlePluginPortal()
+        }
+}
+
+// Should match your modid
+rootProject.name = 'discord-music-relay'

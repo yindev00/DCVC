@@ -1,0 +1,128 @@
+plugins {
+        id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+        id 'com.gradleup.shadow' version '8.3.6'
+        id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+configurations {
+        shadowImpl
+        implementation.extendsFrom(shadowImpl)
+}
+
+repositories {
+        mavenCentral()
+        maven {
+                name = 'maxhenkel'
+                url = 'https://maven.maxhenkel.de/repository/public'
+        }
+        maven {
+                name = 'JDA'
+                url = 'https://m2.dv8tion.net/releases'
+        }
+}
+
+loom {
+        splitEnvironmentSourceSets()
+
+        mods {
+                "discord-music-relay" {
+                        sourceSet sourceSets.main
+                        sourceSet sourceSets.client
+                }
+        }
+}
+
+dependencies {
+        minecraft "com.mojang:minecraft:${project.minecraft_version}"
+        mappings loom.officialMojangMappings()
+        modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+        modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+        // Simple Voice Chat API — provided at runtime by the SVC mod; NOT shaded.
+        // SVC ships its own Opus encoder/decoder, so no external codec lib needed.
+        modCompileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+
+        // JDA — Java Discord API, shaded into the jar
+        shadowImpl("net.dv8tion:JDA:${project.jda_version}") {
+                // Exclude Discord's own opus-java binding; SVC provides Opus at runtime
+                exclude module: 'opus-java'
+                exclude module: 'tink'
+        }
+}
+
+shadowJar {
+        configurations = [project.configurations.shadowImpl]
+        archiveClassifier = "shadow"
+
+        // Relocate shaded libs to avoid conflicts with other mods
+        relocate 'net.dv8tion',        'com.example.shaded.net.dv8tion'
+        relocate 'com.iwebpp.crypto',  'com.example.shaded.com.iwebpp.crypto'
+        relocate 'club.minnced',       'com.example.shaded.club.minnced'
+        relocate 'tomp2p',             'com.example.shaded.tomp2p'
+        relocate 'okhttp3',            'com.example.shaded.okhttp3'
+        relocate 'okio',               'com.example.shaded.okio'
+        relocate 'com.fasterxml',      'com.example.shaded.com.fasterxml'
+        relocate 'gnu.trove',          'com.example.shaded.gnu.trove'
+        relocate 'ninjaphenix',        'com.example.shaded.ninjaphenix'
+        relocate 'org.apache.commons', 'com.example.shaded.org.apache.commons'
+
+        // Exclude duplicate META-INF signing files that would break the jar
+        exclude 'META-INF/*.SF'
+        exclude 'META-INF/*.DSA'
+        exclude 'META-INF/*.RSA'
+        exclude 'META-INF/MANIFEST.MF'
+        exclude 'META-INF/NOTICE'
+        exclude 'META-INF/LICENSE'
+        exclude 'META-INF/DEPENDENCIES'
+        exclude 'META-INF/versions/**'
+
+        mergeServiceFiles()
+}
+
+// Tell Loom to remap the shadowed jar instead of the plain compile jar
+remapJar {
+        inputFile = shadowJar.archiveFile
+        dependsOn shadowJar
+        addNestedDependencies = false
+}
+
+processResources {
+        def props = [
+                version               : project.version,
+                minecraft_version     : project.minecraft_version,
+                loader_version        : project.loader_version,
+                fabric_api_version    : project.fabric_api_version,
+                voicechat_api_version : project.voicechat_api_version
+        ]
+        inputs.properties props
+        filesMatching("fabric.mod.json") {
+                expand props
+        }
+}
+
+tasks.withType(JavaCompile).configureEach {
+        it.options.release = 21
+}
+
+java {
+        withSourcesJar()
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+}
+
+jar {
+        from("LICENSE") {
+                rename { "${it}_${project.name}" }
+        }
+}
+
+publishing {
+        publications {
+                create("mavenJava", MavenPublication) {
+                        from components.java
+                }
+        }
+}
