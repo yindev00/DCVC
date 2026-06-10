@@ -6,7 +6,7 @@ import de.maxhenkel.voicechat.api.audiochannel.AudioPlayer;
 import de.maxhenkel.voicechat.api.audiochannel.StaticAudioChannel;
 import de.maxhenkel.voicechat.api.opus.OpusEncoder;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -22,43 +22,38 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p><b>Architecture mapping (reference vs. this class):</b>
  * <ul>
- *   <li>Reference: raw Opus from Discord via JNI {@code _blockForSpeakingBufferOpusData()},
- *       then {@code AudioSender.send(opus)} to one player's per-player channel.</li>
- *   <li>This class: PCM from JDA via {@link #queuePcm(short[])}, then encoded using
- *       SVC's own {@link OpusEncoder} and played on a {@link StaticAudioChannel} that
- *       targets every connected SVC client — a server-wide radio.</li>
+ *   <li>Reference: raw Opus from Discord via JNI, then {@code AudioSender.send(opus)} per player.</li>
+ *   <li>This class: PCM from JDA via {@link #queuePcm(short[])}, encoded using SVC's own
+ *       {@link OpusEncoder}, then broadcast via {@link StaticAudioChannel} to all SVC clients.</li>
  * </ul>
  *
  * <p><b>Threading model:</b>
  * <ul>
  *   <li>Producer: JDA audio thread → {@link #queuePcm(short[])} every 20 ms.</li>
- *   <li>Consumer: SVC's {@link AudioPlayer} internal thread calls our {@link Supplier}
+ *   <li>Consumer: SVC's {@link AudioPlayer} internal thread calls our {@link java.util.function.Supplier}
  *       every 20 ms to pull the next mono PCM frame.</li>
- *   <li>Refresh: a scheduled executor adds newly-connected SVC players as targets every 500 ms.</li>
+ *   <li>Refresh: a scheduled executor refreshes SVC player targets every 500 ms.</li>
  * </ul>
  */
 public final class AudioBroadcaster {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AudioBroadcaster.class);
 
-    /** SVC audio frame size: 960 mono samples = 20 ms at 48 kHz. */
+    /** SVC audio frame: 960 mono samples = 20 ms at 48 kHz. */
     private static final int FRAME_SIZE = 960;
 
-    /** Stereo frame size from JDA: 960 samples × 2 channels. */
-    private static final int STEREO_FRAME_SIZE = 1920;
-
-    /** Silence frames: pre-allocated to avoid GC pressure. */
+    /** Silence frame — returned when no audio is queued (keeps AudioPlayer alive). */
     private static final short[] SILENCE = new short[FRAME_SIZE];
 
     /**
-     * Max queued frames before dropping (≈1 s of audio headroom).
-     * Mirrors the {@code MAX_AUDIO_BUFFER} constant in the reference's {@code audio_util.rs}.
+     * Max queued frames before dropping (≈1 s of headroom).
+     * Mirrors {@code MAX_AUDIO_BUFFER} in the reference's audio_util.rs.
      */
     private static final int QUEUE_CAPACITY = 50;
 
     /**
-     * If no audio has been queued for this long, reset the Opus encoder state.
-     * Mirrors {@code MILLISECONDS_UNTIL_RESET} in the reference's {@code DiscordBot.java}.
+     * After this silence gap, reset the Opus encoder state to avoid artefacts on resume.
+     * Mirrors {@code MILLISECONDS_UNTIL_RESET} in the reference's DiscordBot.java.
      */
     private static final long RESET_AFTER_SILENCE_MS = 1_000;
 
@@ -71,6 +66,7 @@ public final class AudioBroadcaster {
     private volatile OpusEncoder encoder;
     private volatile AudioPlayer audioPlayer;
     private volatile ScheduledExecutorService refreshScheduler;
+
     private final AtomicBoolean active = new AtomicBoolean(false);
     private final AtomicLong packetsSent = new AtomicLong(0);
     private volatile long lastAudioMs = 0;
@@ -84,16 +80,12 @@ public final class AudioBroadcaster {
     // -----------------------------------------------------------------------
 
     /**
-     * Create the SVC audio channel, encoder, and AudioPlayer.
-     * Must be called once the SVC API is available.
-     *
-     * <p>Mirrors the reference's {@code start()} in DiscordBot.java which creates the
-     * AudioSender and kicks off the senderThread.
+     * Create the SVC audio channel, encoder, and AudioPlayer — then start streaming.
+     * Mirrors the reference's start() which creates AudioSender and kicks off senderThread.
      */
     public synchronized void start() {
         if (active.get()) return;
 
-        // Create a static audio channel — non-positional, heard by all targets
         UUID channelId = UUID.randomUUID();
         channel = svcApi.createStaticAudioChannel(channelId);
         if (channel == null) {
@@ -101,11 +93,9 @@ public final class AudioBroadcaster {
                     DiscordMusicRelayMod.MOD_ID);
             return;
         }
-
-        // Players in isolated SVC groups should still hear the music relay
+        // Players in isolated SVC groups still hear the music relay
         channel.setBypassGroupIsolation(true);
 
-        // Use SVC's built-in Opus encoder (no external codec library needed)
         encoder = svcApi.createEncoder();
         if (encoder == null) {
             LOGGER.error("[{}] Failed to create SVC OpusEncoder", DiscordMusicRelayMod.MOD_ID);
@@ -120,11 +110,10 @@ public final class AudioBroadcaster {
         // Returns the next mono PCM frame, silence during gaps, or null to stop.
         // Mirrors the reference's senderThread that calls _blockForSpeakingBufferOpusData().
         audioPlayer = svcApi.createAudioPlayer(channel, encoder, () -> {
-            if (!active.get()) return null; // signal AudioPlayer to stop
+            if (!active.get()) return null;
 
             short[] frame;
             try {
-                // Wait up to 50 ms for a frame; return silence if nothing arrives
                 frame = monoQueue.poll(50, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -136,27 +125,25 @@ public final class AudioBroadcaster {
             if (frame != null) {
                 packetsSent.incrementAndGet();
                 long now = System.currentTimeMillis();
-                // Reset encoder state after a silence gap (mirrors reference reset logic)
                 if (lastAudioMs != 0 && now - lastAudioMs > RESET_AFTER_SILENCE_MS) {
-                    if (encoder != null) {
-                        encoder.resetState();
-                        LOGGER.debug("[{}] Encoder state reset after {}ms silence",
-                                DiscordMusicRelayMod.MOD_ID, now - lastAudioMs);
+                    OpusEncoder enc = encoder;
+                    if (enc != null) {
+                        enc.resetState();
+                        LOGGER.debug("[{}] Encoder state reset after silence", DiscordMusicRelayMod.MOD_ID);
                     }
                 }
                 lastAudioMs = now;
                 return frame;
-            } else {
-                // No music — return silence to keep the AudioPlayer alive
-                return SILENCE;
             }
+            // No music — return silence to keep the AudioPlayer alive
+            return SILENCE;
         });
 
         audioPlayer.setOnStopped(() ->
                 LOGGER.debug("[{}] AudioPlayer stopped", DiscordMusicRelayMod.MOD_ID));
         audioPlayer.startPlaying();
 
-        // Periodically refresh the target list so newly-joined players hear the music
+        // Refresh target list so newly-connected SVC players hear the music
         refreshScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, DiscordMusicRelayMod.MOD_ID + ": Target Refresh");
             t.setDaemon(true);
@@ -164,13 +151,10 @@ public final class AudioBroadcaster {
         });
         refreshScheduler.scheduleAtFixedRate(this::refreshTargets, 0, 500, TimeUnit.MILLISECONDS);
 
-        LOGGER.info("[{}] AudioBroadcaster started — streaming to all SVC clients", DiscordMusicRelayMod.MOD_ID);
+        LOGGER.info("[{}] AudioBroadcaster started", DiscordMusicRelayMod.MOD_ID);
     }
 
-    /**
-     * Stop playback and release all SVC resources.
-     * Mirrors the reference's stop() / free() methods.
-     */
+    /** Stop playback and release all SVC resources. */
     public synchronized void stop() {
         active.set(false);
 
@@ -207,19 +191,18 @@ public final class AudioBroadcaster {
     // -----------------------------------------------------------------------
 
     /**
-     * Queue a 20 ms stereo PCM frame (1920 shorts at 48 kHz) for broadcasting.
+     * Queue a 20 ms stereo PCM frame for broadcasting.
      *
-     * <p>JDA supplies stereo (interleaved L/R) frames; we downmix to mono before
-     * queuing since SVC expects single-channel audio.
+     * <p>JDA supplies stereo (interleaved L/R) frames; we downmix to mono before queuing
+     * since SVC expects single-channel audio (960 samples per 20 ms frame).
      *
-     * <p>If the queue is full, the frame is silently dropped — mirrors the reference's
-     * full-buffer check in {@code discord_receive.rs}.
+     * <p>If the queue is full the frame is dropped — mirrors the full-buffer check in
+     * the reference's discord_receive.rs.
      *
      * @param stereoFrame 1920 interleaved L/R shorts at 48 kHz
      */
     public void queuePcm(short[] stereoFrame) {
         if (!active.get()) return;
-
         short[] mono = downmixToMono(stereoFrame);
         if (!monoQueue.offer(mono)) {
             LOGGER.debug("[{}] PCM queue full — dropping frame", DiscordMusicRelayMod.MOD_ID);
@@ -231,12 +214,8 @@ public final class AudioBroadcaster {
     // -----------------------------------------------------------------------
 
     /**
-     * Refresh the StaticAudioChannel's target list to include all currently
-     * SVC-connected players. Run every 500 ms on the refresh scheduler.
-     *
-     * <p>There is no SVC API event for "player connected to voice chat",
-     * so we poll the player list periodically. New players will start hearing
-     * the relay within 500 ms of connecting their SVC client.
+     * Refresh the StaticAudioChannel target list to include all currently SVC-connected players.
+     * Runs every 500 ms.  New players start hearing the relay within 500 ms of their SVC connection.
      */
     private void refreshTargets() {
         StaticAudioChannel ch = channel;
@@ -248,8 +227,8 @@ public final class AudioBroadcaster {
         try {
             ch.clearTargets();
             int count = 0;
-            for (ServerPlayerEntity mcPlayer : srv.getPlayerManager().getPlayerList()) {
-                VoicechatConnection conn = svcApi.getConnectionOf(mcPlayer.getUuid());
+            for (ServerPlayer mcPlayer : srv.getPlayerList().getPlayers()) {
+                VoicechatConnection conn = svcApi.getConnectionOf(mcPlayer.getUUID());
                 if (conn != null) {
                     ch.addTarget(conn);
                     count++;
@@ -266,22 +245,15 @@ public final class AudioBroadcaster {
     // -----------------------------------------------------------------------
 
     /**
-     * Downmix 1920 interleaved stereo shorts (L/R at 48 kHz) to 960 mono shorts.
-     * Arithmetic-shift-right preserves sign and clips naturally.
-     *
-     * <p>Mirrors the Rust-side stereo-to-mono logic that would happen after
-     * decoding in the reference project.
+     * Downmix 1920 interleaved stereo shorts to 960 mono shorts.
+     * Arithmetic-shift-right preserves sign; no overflow possible since both inputs are shorts.
      */
     private static short[] downmixToMono(short[] stereo) {
         short[] mono = new short[FRAME_SIZE];
         for (int i = 0; i < FRAME_SIZE; i++) {
             int l = stereo[i * 2];
             int r = stereo[i * 2 + 1];
-            int mixed = (l + r) >> 1;
-            // Clamp to short range (shouldn't normally overflow, but be safe)
-            if (mixed > Short.MAX_VALUE) mixed = Short.MAX_VALUE;
-            else if (mixed < Short.MIN_VALUE) mixed = Short.MIN_VALUE;
-            mono[i] = (short) mixed;
+            mono[i] = (short) ((l + r) >> 1);
         }
         return mono;
     }

@@ -6,3 +6,9 @@ id = "fmIVvJU_8WPeS0pi67CSP"
 uri = "file://discord-music-relay-mod.zip"
 type = "unspecified"
 title = "Discord Music Relay — Fabric Mod Source"
+
+[[outputs]]
+id = "OuJ456QSPAFB3axKXKOSV"
+uri = "file://discord-music-relay-release.zip"
+type = "unspecified"
+title = "discord-music-relay-release.zip — built JAR + full source"
